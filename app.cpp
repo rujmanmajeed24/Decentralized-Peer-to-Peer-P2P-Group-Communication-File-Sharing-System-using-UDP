@@ -1,5 +1,6 @@
 #include "node.h"
 #include "chat.h"
+#include "files.h"
 
 #include <cstdlib>
 
@@ -28,8 +29,7 @@ int main(int argc, char* argv[])
 
     Chat chat(node);
 
-    // Member C: create your file module here, for example
-    // Files files(node);
+    Files files(node);      // Member C: file sharing
 
     node.run();
     return 0;
