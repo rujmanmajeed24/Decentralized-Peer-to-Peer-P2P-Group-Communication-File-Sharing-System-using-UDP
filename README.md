@@ -180,8 +180,8 @@ Folders created while the program runs (not in the repository):
 
 | Role | Name | Student ID |
 |---|---|---|
-| Member A | (name) | (ID) |
-| Member B | (name) | (ID) |
-| Member C (file sharing) | Rujman Majeed | 508713 |
+| Member A (Network Core)| Anousha Rashid | 500798 |
+| Member B (Chat and members)| Mariam Mukhtiar | 533881 |
+| Member C (Files) | Rujman Majeed | 508713 |
 
 Course: EC-330 Computer Networks. Supervisors: Dr. Muhammad Umar Farooq, Engr. Ayesha Khanam.
