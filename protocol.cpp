@@ -72,7 +72,7 @@ vector<unsigned char> encodePacket(PacketHeader header, string message)
     put32(packet, header.ack_no);
     put32(packet, header.payload_length);
 
-    for (int i = 0; i < message.length(); i++)
+    for (size_t i = 0; i < message.length(); i++)
     {
         packet.push_back((unsigned char)message[i]);
     }
@@ -105,8 +105,8 @@ bool decodePacket(const unsigned char* data, int length,
         return false;
     }
 
-    if (header.header_length != 32 ||
-        header.payload_length != length - 32)
+        if (header.header_length != 32 ||
+        header.payload_length != (uint32_t)(length - 32))
     {
         return false;
     }
