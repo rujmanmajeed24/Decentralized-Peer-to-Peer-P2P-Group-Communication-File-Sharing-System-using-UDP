@@ -1,187 +1,150 @@
-# Decentralized P2P Group Communication & File Sharing System using UDP
+# Decentralized P2P Group Communication and File Sharing System using UDP
 
-EC-330 Computer Networks, NUST (DE-46-CE, Fall 2026), applied group project.
+A decentralized, UDP-based peer-to-peer application for real-time group chat and distributed file sharing. There is **no central server and no central storage**: every peer is both client and server. Because UDP gives no delivery guarantees, the reliability that TCP normally provides (sequence numbers, acknowledgements, retransmission, ordering, duplicate removal and integrity checks) is implemented in the application layer. Congestion control is not implemented, as allowed by the project statement.
 
-A decentralized, UDP-based peer-to-peer application for **group chat** and **file sharing**.
-There is **no central server and no central storage**: every peer is both client and server.
-Because UDP gives no guarantees, the reliability that TCP normally provides (sequence numbers,
-acknowledgements, retransmission, ordering, duplicate removal, checksums) is built in the
-application layer.
+## Features
 
-## What the system does
-
-| Requirement | How it is done | Source files |
-|---|---|---|
-| Peer discovery and membership | UDP broadcast `DISCOVER` on ports 5001 to 5050, `JOIN` / `JOIN_ACK`, `HEARTBEAT` every second, a peer is removed after 6 s of silence or on `LEAVE` | `node.cpp` |
-| Group chat | Every message goes to every active peer with its own sequence number, ACK and 300 ms retransmission; ordered, no duplicates | `chat.cpp` |
-| Reliable data transfer over UDP | 32-byte header, sequence and ACK numbers, big-endian | `protocol.cpp`, `network.cpp`, `reliability.cpp` |
-| Distributed file storage | Files are cut into 16 KB chunks; every chunk is stored on 2 peers; no peer keeps a whole file | `storage.cpp`, `files.cpp` |
-| File availability at joining | A new peer receives the file list (`FILE_INFO`) and chunk locations (`HAVE`) and fetches its own share | `files.cpp`, `storage.cpp` |
-| Multi-source download | Chunks are fetched from several peers at the same time, rarest chunk first, end-game mode, checksum of the whole file | `download.cpp` |
-| Fault tolerance | If a source dies during a download, its chunks are requested from another replica; lost chunks are re-replicated | `transfer.cpp`, `download.cpp`, `storage.cpp` |
+- **Peer discovery and membership**: LAN broadcast `DISCOVER` plus `PEER_LIST` exchange; every peer can answer, so no bootstrap peer is needed after joining. Joins, leaves and crashes are detected with heartbeats.
+- **Reliable group chat**: full mesh delivery with a sequence number per sender and receiver, ACKs and retransmission. Messages from one sender arrive in order and without duplicates, even with packet loss.
+- **Reliable data transfer over UDP**: selective repeat for file fragments, CRC32 integrity checks per chunk and per file, QUIC-like independent "streams" so file data never blocks chat.
+- **Distributed file storage**: files are split into 16 KB chunks; each chunk is stored on 2 peers chosen by rendezvous hashing (no master node). No single peer holds a complete file.
+- **File availability at joining**: a new peer receives the file list and chunk locations (`FILE_INFO`, `HAVE`) and takes over its share of the chunks.
+- **Multi-source download**: chunks are fetched in parallel from several peers (first chunk random, then rarest first, end-game mode for the last chunks); the whole file is verified with CRC32.
+- **Fault tolerance and re-replication**: if a source leaves or crashes during a download, the transfer switches to another replica; lost chunk copies are re-created on the remaining peers.
 
 ## Requirements
 
-- Linux, or Windows with **WSL (Ubuntu)**
-- `g++` with C++17 and `make` (`sudo apt install g++ make`)
+- Linux, or Windows with WSL (Ubuntu)
+- `g++` with C++17 support and `make`
+
+```bash
+sudo apt install g++ make
+```
+
+The program uses only the C++ standard library and POSIX sockets.
 
 ## Build
 
 ```bash
-make          # builds the program "p2p"
-make clean    # removes p2p and the .o files
+make
 ```
 
-`main.cpp` is **not** part of the build. It is the early two-peer reliability test program.
-The real application starts in `app.cpp`.
+This builds the executable `p2p`.
 
 ## Run
 
-```
+```bash
 ./p2p <port 5001-5050> <name> [discovery address]
 ```
 
-**One computer, several terminals** (use `127.0.0.1` and a different port and name in each terminal):
+**Four peers on one computer** (open four terminals):
 
 ```bash
-./p2p 5001 Ali   127.0.0.1
-./p2p 5002 Sara  127.0.0.1
-./p2p 5003 Zoya  127.0.0.1
-./p2p 5004 Hina  127.0.0.1
+./p2p 5001 Ali  127.0.0.1
+./p2p 5002 Sara 127.0.0.1
+./p2p 5003 Zoya 127.0.0.1
+./p2p 5004 Hina 127.0.0.1
 ```
 
-**Several computers on one network** (broadcast is used for discovery, UDP must be allowed by the firewall):
+**Several computers on one LAN** (broadcast discovery, run on each computer):
 
 ```bash
 ./p2p 5001 Ali
 ```
 
-Any line that does not start with `/` is sent as a chat message to the whole group.
+Any line that does not start with `/` is sent to the whole group as a chat message.
 
 ## Commands
 
 | Command | Meaning |
 |---|---|
-| `/peers` | list the active peers |
-| `/share <path>` | share a file with the group |
-| `/files` | list the files the group shares |
-| `/download <name>` | download a file from several peers |
-| `/store` | which chunks each peer must store, and what is on my disk |
-| `/stats` | counters: chunks, fragments, repeated requests, checksum failures |
-| `/loss <percent>` | drop that percent of incoming packets (to test reliability) |
-| `/quit` | leave the group |
+| `/peers` | List the active peers |
+| `/share <path>` | Share a file with the group |
+| `/files` | List the shared files |
+| `/download <name>` | Download a file from several peers |
+| `/store` | Show which chunks each peer must store and how many copies exist |
+| `/stats` | Counters: chunks, fragments, repeated requests, checksum failures |
+| `/loss <percent>` | Drop that share of incoming packets (for testing) |
+| `/quit` | Leave the group |
 
-## Demo (4 peers, a peer is killed during a download)
+Downloaded files are saved in `dl_<port>/<name>`.
 
-1. Create a test file: `head -c 10485760 /dev/urandom > test10mb.bin`
-2. Start the 4 peers as shown above.
-3. In Ali: `/share test10mb.bin`
-4. Wait about 45 seconds, then check with `/store` that it says
-   `at least 2 per chunk (0 chunks below 2)`.
-5. In Zoya: `/loss 30` and then `/download test10mb.bin`
-6. In **another terminal** kill one source: `kill -9 $(pgrep -f "^./p2p 5004")`
-7. Zoya prints `Download complete ... checksum OK` and where each chunk came from.
-8. Check: `cmp dl_5003/test10mb.bin test10mb.bin && echo IDENTICAL`
+## Demonstration: peer killed during a download
 
-## Protocol
+1. Create a test file and start the four peers:
+   ```bash
+   head -c 10485760 /dev/urandom > test10mb.bin
+   ```
+2. In Ali: `/share test10mb.bin`. Wait until `/store` shows "0 chunks below 2".
+3. In Zoya: `/loss 30`, then `/download test10mb.bin`.
+4. In another terminal, kill one source peer (no LEAVE is sent):
+   ```bash
+   kill -9 $(pgrep -f "^./p2p 5004")
+   ```
+5. Zoya prints "Download complete ... checksum OK" and where each chunk came from.
+6. Check the result:
+   ```bash
+   cmp dl_5003/test10mb.bin test10mb.bin && echo IDENTICAL
+   ```
 
-All numbers are **big-endian**. Every packet starts with this 32-byte header:
+## Protocol summary
 
-| Field | Size | Meaning |
-|---|---|---|
-| magic | 2 | `0x5047` |
-| version | 1 | `1` |
-| type | 1 | message type |
-| flags | 2 | unused |
-| header_length | 2 | `32` |
-| sender_id | 8 | random ID of the sender |
-| session_id | 4 | random number of this run |
-| sequence_no | 4 | sequence number (chat) |
-| ack_no | 4 | acknowledged number |
-| payload_length | 4 | bytes after the header (at most 1168) |
+All peers speak one application-layer protocol over UDP. Every packet starts with a fixed **32-byte header** (big-endian), followed by a payload of at most 1168 bytes:
 
-| Type | Name | Used for |
-|---|---|---|
-| 1 | JOIN | "I want to join" (carries the name) |
-| 2 | JOIN_ACK | answer to JOIN |
-| 3 | LEAVE | leaving the group |
-| 4 | HEARTBEAT | "I am alive" |
-| 5 | PEER_LIST | list of known peers |
-| 6 | CHAT | a chat message |
-| 7 | ACK | acknowledgement of a chat message |
-| 8 | FILE_INFO | a shared file: id, owner, size, CRC32, chunk count, name |
-| 10 | HAVE | bit field of the chunks a peer stores |
-| 11 | DISCOVER | "who is there?" |
-| 20 | CHUNK_REQUEST | ask for missing fragments of a chunk |
-| 21 | CHUNK_DATA | one fragment (at most 1000 bytes) of a chunk, with the chunk CRC32 |
-| 22 | CHUNK_ACK | chunk received and checked |
-| 23 | CHUNK_NACK | "I do not have this chunk" |
+| Offset | Field | Size (bytes) | Meaning |
+|---|---|---|---|
+| 0 | magic | 2 | `0x5047` ("PG") |
+| 2 | version | 1 | Protocol version, currently 1 |
+| 3 | type | 1 | Message type |
+| 4 | flags | 2 | Reserved, sent as 0 |
+| 6 | header_length | 2 | Always 32 |
+| 8 | sender_id | 8 | Random 64-bit peer ID |
+| 16 | session_id | 4 | Random number of this run |
+| 20 | sequence_no | 4 | CHAT sequence number |
+| 24 | ack_no | 4 | Sequence number acknowledged by an ACK |
+| 28 | payload_length | 4 | Bytes after the header |
 
-Payload layouts of the file messages are written at the top of `files.cpp` and `transfer.cpp`.
+Message types: `JOIN` (1), `JOIN_ACK` (2), `LEAVE` (3), `HEARTBEAT` (4), `PEER_LIST` (5), `CHAT` (6), `ACK` (7), `FILE_INFO` (8), `HAVE` (10), `DISCOVER` (11), `CHUNK_REQUEST` (20), `CHUNK_DATA` (21), `CHUNK_ACK` (22), `CHUNK_NACK` (23).
 
-## How file sharing works
-
-1. **Chunking.** `/share` cuts the file into 16 KB chunks and computes a CRC32 for the file.
-2. **Announcement.** `FILE_INFO` tells every peer that the file exists. It is repeated every 5 s,
-   so lost packets and late joiners are covered.
-3. **Placement without a master.** For every chunk each peer gets a score
-   `hash(file_id, chunk, peer_id)`. The 2 peers with the highest scores must store it
-   (rendezvous hashing). All peers compute the same result, and when a peer joins or leaves
-   only its own chunks move.
-4. **Replication.** Each peer fetches the chunks it must store (`CHUNK_REQUEST`) and keeps them in
-   `store_<port>/`. When every owner has a chunk, extra copies are deleted. When all chunks are
-   safe, the original owner stops serving its original file.
-5. **Reliable chunk transfer.** A chunk is sent as fragments of at most 1000 bytes. The receiver
-   remembers which fragments arrived and, after 200 ms of silence, asks again only for the
-   missing ones (selective repeat). The finished chunk is checked with CRC32.
-6. **Download.** Chunks that are already on my disk are used directly. The others are fetched from
-   several peers at once: the first chunk is random, after that the rarest chunk first.
-   For the last chunks a second peer is asked too (end-game). At the end the pieces are joined
-   in `dl_<port>/` and the CRC32 of the whole file is checked.
-7. **Failure.** A peer that stays silent is avoided and its transfers move to another peer that
-   has the chunk. When a peer leaves or crashes, the others fetch its chunks so that every chunk
-   is on 2 peers again.
-
-Settings (chunk size, number of copies, timeouts) are at the top of `files.h`.
+The full specification (payload formats, message sequences, timers) is in the project report, Section 2.
 
 ## Source files
 
 | File | Content |
 |---|---|
-| `app.cpp` | starts the node, the chat and the file module |
-| `node.cpp/.h` | discovery, membership, heartbeat, packet dispatch |
-| `chat.cpp/.h` | group chat |
-| `protocol.cpp/.h`, `network.cpp/.h`, `reliability.cpp/.h` | header coding, UDP socket, ACK helpers |
-| `files.cpp/.h` | `/share`, `FILE_INFO`, `HAVE`, commands, timer |
-| `storage.cpp` | which peer stores which chunk, replication |
-| `transfer.cpp` | reliable transfer of one chunk over UDP |
-| `download.cpp` | multi-source download, rarest first, end-game |
-| `fileutil.cpp/.h` | CRC32 and small helpers |
+| `app.cpp` | Program entry: creates the Node, Chat and Files objects and starts the loop |
+| `protocol.cpp/.h` | Header encoding and decoding (big-endian), header checks |
+| `network.cpp/.h` | UDP socket creation, sendto and recvfrom |
+| `node.cpp/.h` | Discovery, JOIN / JOIN_ACK, PEER_LIST, HEARTBEAT, LEAVE, crash detection, packet dispatch |
+| `chat.cpp/.h` | Reliable, ordered group chat |
+| `files.cpp/.h` | `/share`, `/files`, `/store`, `/stats`; FILE_INFO and HAVE |
+| `storage.cpp` | Chunk placement (rendezvous hashing), replication, deleting extra copies |
+| `transfer.cpp` | Reliable transfer of one chunk over UDP, source selection, failover |
+| `download.cpp` | Multi-source download, rarest first, end-game, whole-file check |
+| `fileutil.cpp/.h` | CRC32, FNV-1a hash, helpers |
+| `reliability.cpp/.h`, `main.cpp` | First two-peer reliability prototype; `sendACK` is still used by the chat. `main.cpp` is not part of the final build. |
 
-Folders created while the program runs (not in the repository):
-`store_<port>/` holds the chunks of that peer, `dl_<port>/` holds the files it downloaded.
+## Design notes
 
-## Troubleshooting
-
-| Problem | Solution |
-|---|---|
-| `Bind failed!` | that port is already used; choose another port from 5001 to 5050 or run `pkill -9 -x p2p` |
-| `make: command not found` | `sudo apt install make g++` |
-| peers do not see each other on one computer | give every peer the address `127.0.0.1` as the third argument |
-| a command is sent as chat text | commands must start with `/` |
+- Single-threaded: one event loop waits with `poll()` on the UDP socket and the keyboard (50 ms timeout), so no locks are needed.
+- Packets never exceed 1200 bytes, so there is no IP fragmentation. A 16 KB chunk travels as 17 fragments of up to 1000 bytes.
+- Replica placement: every peer computes the same two holders of each chunk from the member list, without exchanging any message.
 
 ## Limitations
 
-- The group is meant for small networks (tested with 4 peers). Discovery scans 50 ports.
-- With only 1 or 2 peers left, the copies of a chunk cannot be 2 on separate peers any more.
-- Files are not encrypted.
+- Fixed timeouts (not adaptive), so very lossy networks are slow.
+- Full-mesh membership and port scanning make it suitable for small groups (tested with 4 peers).
+- No encryption or authentication.
+- No chat history for late joiners and no global order between different senders.
 
-## Team
+## Contributors
 
-| Role | Name | Student ID |
+| Name | Student ID | Role |
 |---|---|---|
-| Member A (Network Core)| Anousha Rashid | 500798 |
-| Member B (Chat and members)| Mariam Mukhtiar | 533881 |
-| Member C (Files) | Rujman Majeed | 508713 |
+| Anousha Rashid   | 500798 | Network Core |
+| Mariam Mukhtiar  | 533881 | Chat and Members |
+| Rujman Majeed    | 508713 | File Management |
 
-Course: EC-330 Computer Networks. Supervisors: Dr. Muhammad Umar Farooq, Engr. Ayesha Khanam.
+
+**Course:** EC-330 Computer Networks, Fall 2026
+**Submitted to:** Dr. Muhammad Umar Farooq, Engr. Ayesha Khanam
